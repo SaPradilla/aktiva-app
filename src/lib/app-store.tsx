@@ -52,6 +52,8 @@ interface AppState {
   closeEdit: () => void;
   updateTask: (id: string, input: { title: string; dueDate?: string; goalId?: string }, onSuccess?: () => void) => boolean;
   updateHabit: (id: string, input: { title: string; frequency: "daily" | "specific"; days: number[]; goalId?: string }, onSuccess?: () => void) => boolean;
+  /** Elimina una tarea pendiente o completada hoy; las de un día cerrado no se tocan. */
+  deleteTask: (id: string, onSuccess?: () => void) => boolean;
 
   register: (name: string, email: string) => "ok" | "exists" | "save";
   login: (email: string) => boolean;
@@ -315,6 +317,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }, onSuccess);
   }, [commit, now]);
 
+  const deleteTask: AppState["deleteTask"] = useCallback((id, onSuccess) => commit(d => {
+    const completion = taskCompletion(d.completions, id);
+    const currentDay = localDayOf(now(), d.timezone);
+    if (!d.tasks.some(t => t.id === id) || (completion && completion.localDay !== currentDay)) return d;
+    // Today's completion goes with the task, like unchecking it first; closed days keep their points.
+    return { ...d, tasks: d.tasks.filter(t => t.id !== id), completions: d.completions.filter(c => c !== completion) };
+  }, onSuccess), [commit, now]);
+
   const openEdit = useCallback((kind: "task" | "habit", id: string) => {
     const current = dataRef.current;
     if (!current) return;
@@ -461,6 +471,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     closeEdit: () => { setEditing(null); setSaveError(null); },
     updateTask,
     updateHabit,
+    deleteTask,
     register,
     login,
     loginExample,

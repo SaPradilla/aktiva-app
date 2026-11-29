@@ -1,0 +1,132 @@
+import { useState, type ComponentType, type ReactNode } from "react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AppProvider, useApp } from "@/lib/app-store";
+import { EditSheet } from "@/components/constancia/EditSheet";
+import { loadUser, saveUser, setSession } from "@/lib/storage";
+import { computeStats, goalProgress } from "@/lib/engine";
+import type { UserData } from "@/lib/types";
+
+vi.mock("@tanstack/react-router", () => ({
+  createFileRoute: () => (options: { component: ComponentType }) => ({ options, useParams: () => ({ goalId: "g1" }) }),
+  Link: ({ children, to }: { children: ReactNode; to: string }) => <a href={to}>{children}</a>,
+  useNavigate: () => () => {},
+}));
+import { Route as GoalRoute } from "@/routes/_authenticated.objetivos.$goalId";
+import { Route as TodayRoute } from "@/routes/_authenticated.hoy";
+const Goal = GoalRoute.options.component as ComponentType;
+const Today = TodayRoute.options.component as ComponentType;
+const email = "eliminar@example.test";
+const createdAt = "2026-11-02T17:00:00.000Z";
+const today = "2026-11-05";
+
+function fixture(): UserData {
+  return {
+    name: "Ana", email, timezone: "America/Bogota", maxStage: 0, seenBonusWeeks: [],
+    goals: [{ id: "g1", title: "Parcial", targetDate: "2026-11-20", createdAt }],
+    tasks: [
+      { id: "pending", title: "Leer", goalId: "g1", createdAt },
+      { id: "done", title: "Resumir", goalId: "g1", createdAt },
+      { id: "closed", title: "Repasar", goalId: "g1", createdAt },
+    ],
+    habits: [
+      { id: "on", title: "Estudiar", frequency: "daily", days: [], goalId: "g1", createdAt },
+    ],
+    completions: [
+      { id: "ct", kind: "task", refId: "closed", localDay: "2026-11-04", atUTC: "2026-11-04T17:00:00.000Z" },
+      { id: "cd", kind: "task", refId: "done", localDay: today, atUTC: "2026-11-05T16:00:00.000Z" },
+      { id: "ch", kind: "habit", refId: "on", localDay: "2026-11-04", atUTC: "2026-11-04T18:00:00.000Z" },
+    ],
+  };
+}
+
+function Harness({ initial }: { initial: string }) {
+  const app = useApp();
+  const [view, setView] = useState(initial);
+  if (!app.hydrated) return null;
+  return <>
+    <button onClick={() => setView(view === "goal" ? "today" : "goal")}>Cambiar vista</button>
+    <button onClick={app.simulateFailure}>Simular fallo de guardado</button>
+    <button onClick={() => app.deleteTask("closed")}>Intentar eliminar cerrada</button>
+    {view === "today" ? <Today /> : <Goal />}
+    <EditSheet />
+  </>;
+}
+async function open(view = "goal", data = fixture()) {
+  saveUser(data); setSession(email);
+  render(<AppProvider><Harness initial={view} /></AppProvider>);
+  await screen.findAllByRole("button", { name: "Estudiar" });
+}
+function user() { const data = loadUser(email); if (!data) throw new Error("No fixture"); return data; }
+function missing(): never { throw new Error("Missing item"); }
+function sheet() { return within(screen.getByRole("dialog")); }
+function confirmBox() { return within(screen.getByRole("alertdialog")); }
+async function closed() { await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument()); }
+function progress() { const d = user(); return goalProgress(d.goals[0] ?? missing(), d.tasks, d.habits, d.completions); }
+function confirmDelete(label: string) {
+  fireEvent.click(sheet().getByRole("button", { name: label }));
+  fireEvent.click(confirmBox().getByRole("button", { name: "Eliminar" }));
+}
+
+beforeEach(() => { localStorage.clear(); vi.spyOn(Date, "now").mockReturnValue(new Date("2026-11-05T17:00:00.000Z").getTime()); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); localStorage.clear(); });
+
+describe("HU-01 Eliminar una tarea", () => {
+  it.each(["goal", "today"])("pide confirmación y elimina una tarea pendiente desde %s", async view => {
+    await open(view);
+    fireEvent.click(screen.getByRole("button", { name: "Leer" }));
+    fireEvent.click(sheet().getByRole("button", { name: "Eliminar tarea" }));
+    expect(user().tasks).toHaveLength(3);
+    fireEvent.click(confirmBox().getByRole("button", { name: "Eliminar" }));
+    await closed();
+    expect(user().tasks.map(t => t.id)).toEqual(["done", "closed"]);
+    expect(screen.queryByRole("button", { name: "Leer" })).not.toBeInTheDocument();
+    expect(user().completions).toEqual(fixture().completions);
+  });
+
+  it("cancelar la confirmación no borra nada", async () => {
+    await open();
+    fireEvent.click(screen.getByRole("button", { name: "Leer" }));
+    fireEvent.click(sheet().getByRole("button", { name: "Eliminar tarea" }));
+    fireEvent.click(confirmBox().getByRole("button", { name: "Cancelar" }));
+    expect(user()).toEqual(fixture());
+  });
+
+  it("recalcula el avance del objetivo sin la tarea eliminada", async () => {
+    await open();
+    expect(progress()).toMatchObject({ totalTasks: 3, completedTasks: 2, percent: 67 });
+    fireEvent.click(screen.getByRole("button", { name: "Leer" }));
+    confirmDelete("Eliminar tarea");
+    await closed();
+    expect(progress()).toMatchObject({ totalTasks: 2, completedTasks: 2, percent: 100 });
+  });
+
+  it("una tarea completada hoy se elimina junto con su punto de hoy", async () => {
+    await open();
+    fireEvent.click(screen.getByRole("button", { name: "Resumir" }));
+    confirmDelete("Eliminar tarea");
+    await closed();
+    expect(user().completions.map(c => c.id)).toEqual(["ct", "ch"]);
+    expect(computeStats(user(), today).points).toBe(computeStats(fixture(), today).points - 1);
+  });
+
+  it("no elimina una tarea completada en un día cerrado, ni desde la fila ni desde el store", async () => {
+    await open();
+    fireEvent.click(screen.getByText("Repasar", { exact: true }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText("Intentar eliminar cerrada"));
+    expect(user()).toEqual(fixture());
+  });
+
+  it("si falla el guardado la tarea sigue y aparece el aviso con Reintentar", async () => {
+    await open();
+    fireEvent.click(screen.getByText("Simular fallo de guardado"));
+    fireEvent.click(screen.getByRole("button", { name: "Leer" }));
+    confirmDelete("Eliminar tarea");
+    expect(user()).toEqual(fixture());
+    expect(sheet().getByRole("alert")).toBeVisible();
+    fireEvent.click(sheet().getByRole("button", { name: "Reintentar" }));
+    await closed();
+    expect(user().tasks.some(t => t.id === "pending")).toBe(false);
+  });
+});
