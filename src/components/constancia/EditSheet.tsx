@@ -1,11 +1,11 @@
 import { useRef } from "react";
 import { useApp } from "@/lib/app-store";
-import { taskCompletion } from "@/lib/engine";
+import { habitCompletion, taskCompletion } from "@/lib/engine";
 import { ConfirmDelete } from "./ConfirmDelete";
 import { BottomSheet, HabitForm, TaskForm } from "./Forms";
 
 export function EditSheet() {
-  const { data, editing, closeEdit, today, deleteTask } = useApp();
+  const { data, editing, closeEdit, today, deleteTask, deleteHabit } = useApp();
   const focusRef = useRef<HTMLInputElement>(null);
   if (!data || !editing) return null;
   const task = editing.kind === "task" ? data.tasks.find(t => t.id === editing.id) : undefined;
@@ -22,7 +22,14 @@ export function EditSheet() {
             onConfirm={() => deleteTask(task.id, closeEdit)} />
         </div>
       </>}
-      {habit && <HabitForm key={habit.id} habit={habit} onDone={closeEdit} focusRef={focusRef} />}
+      {habit && <>
+        <HabitForm key={habit.id} habit={habit} onDone={closeEdit} focusRef={focusRef} />
+        <div className="mt-3">
+          <ConfirmDelete label="Eliminar hábito" title="¿Eliminar este hábito?"
+            description={`"${habit.title}" dejará de aparecer en Hoy, en Mis hábitos y en su objetivo. Los días que ya completaste conservan sus puntos y tu racha${habitCompletion(data.completions, habit.id, today) ? "; solo se quita el punto de hoy" : ""}.`}
+            onConfirm={() => deleteHabit(habit.id, closeEdit)} />
+        </div>
+      </>}
     </BottomSheet>
   );
 }
