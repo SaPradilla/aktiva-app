@@ -164,3 +164,33 @@ describe("HU-02 Eliminar un hábito", () => {
     expect(user()).toEqual(fixture());
   });
 });
+
+describe("HU-03 Quitar una tarea o un hábito de un objetivo", () => {
+  it("quita una tarea del objetivo, recalcula el avance y la deja disponible para asociar", async () => {
+    await open();
+    fireEvent.click(screen.getByRole("button", { name: "Quitar Leer del objetivo" }));
+    expect(user().tasks.find(t => t.id === "pending")?.goalId).toBeUndefined();
+    expect(progress()).toMatchObject({ totalTasks: 2, percent: 100 });
+    expect(screen.queryByRole("button", { name: "Leer" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Asociar tareas o hábitos" }));
+    expect(sheet().getByText("Leer")).toBeVisible();
+    fireEvent.click(sheet().getByRole("button", { name: "Asociar" }));
+    expect(user().tasks.find(t => t.id === "pending")?.goalId).toBe("g1");
+  });
+
+  it("quita un hábito del objetivo y sigue en Hoy con su historial", async () => {
+    await open();
+    fireEvent.click(screen.getByRole("button", { name: "Quitar Estudiar del objetivo" }));
+    expect(user().habits[0]?.goalId).toBeUndefined();
+    expect(user().completions).toEqual(fixture().completions);
+    expect(progress().habitCount).toBe(0);
+    fireEvent.click(screen.getByText("Cambiar vista"));
+    expect(screen.getAllByRole("button", { name: "Estudiar" })[0]).toBeVisible();
+  });
+
+  it("una tarea completada en un día cerrado no se puede quitar del objetivo", async () => {
+    await open();
+    expect(screen.queryByRole("button", { name: "Quitar Repasar del objetivo" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Quitar Resumir del objetivo" })).toBeVisible();
+  });
+});
