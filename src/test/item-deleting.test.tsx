@@ -232,3 +232,32 @@ describe("HU-04 Eliminar un objetivo", () => {
     expect(navigate).toHaveBeenCalledWith({ to: "/objetivos" });
   });
 });
+
+describe("HU-05 Cambiar la fecha meta de un objetivo", () => {
+  it("cambia la fecha meta y se mantiene al recargar", async () => {
+    await open();
+    expect(screen.getByText(/Fecha meta: /)).toHaveTextContent("20");
+    fireEvent.click(screen.getByRole("button", { name: /^Fecha meta: / }));
+    expect(sheet().getByLabelText(/Fecha meta/)).toHaveValue("2026-11-20");
+    fireEvent.change(sheet().getByLabelText(/Fecha meta/), { target: { value: "2026-12-15" } });
+    fireEvent.click(sheet().getByRole("button", { name: "Guardar fecha" }));
+    await closed();
+    expect(user().goals[0]?.targetDate).toBe("2026-12-15");
+    expect(screen.getByText(/Fecha meta: /)).toHaveTextContent("15");
+    const persisted = user(); cleanup();
+    await open("goal", persisted);
+    expect(screen.getByText(/Fecha meta: /)).toHaveTextContent("15");
+  });
+
+  it("dejar la fecha vacía quita la etiqueta Fecha meta", async () => {
+    await open();
+    fireEvent.click(screen.getByRole("button", { name: /^Fecha meta: / }));
+    fireEvent.change(sheet().getByLabelText(/Fecha meta/), { target: { value: "" } });
+    fireEvent.click(sheet().getByRole("button", { name: "Guardar fecha" }));
+    await closed();
+    expect(user().goals[0]?.targetDate).toBeUndefined();
+    expect(screen.queryByText(/^Fecha meta: /)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Agregar fecha meta" })).toBeVisible();
+    expect(user().goals[0]?.title).toBe("Parcial");
+  });
+});

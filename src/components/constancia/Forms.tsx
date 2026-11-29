@@ -3,7 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { useApp } from "@/lib/app-store";
-import type { Habit, Task } from "@/lib/types";
+import type { Goal, Habit, Task } from "@/lib/types";
 import { weekdayLetters, weekdayNames } from "@/lib/dates";
 import { cn } from "@/lib/utils";
 import { FieldError, FieldLabel } from "./Field";
@@ -313,6 +313,41 @@ export function GoalForm({
       </div>
       <Button type="submit" size="lg" className="w-full">
         Guardar
+      </Button>
+    </form>
+  );
+}
+
+/** Cambia o quita la fecha meta de un objetivo existente; el nombre y lo asociado no se tocan. */
+export function GoalDateForm({
+  goal,
+  onDone,
+  focusRef,
+}: {
+  goal: Goal;
+  onDone: () => void;
+  focusRef?: React.RefObject<HTMLInputElement | null>;
+}) {
+  const { setGoalTargetDate } = useApp();
+  const [targetDate, setTargetDate] = useState(goal.targetDate ?? "");
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    setGoalTargetDate(goal.id, targetDate, onDone);
+  };
+
+  return (
+    <form onSubmit={submit} noValidate className="space-y-5">
+      <SaveErrorNotice />
+      <div>
+        <FieldLabel htmlFor="goal-target-date" optional>
+          Fecha meta
+        </FieldLabel>
+        <Input id="goal-target-date" ref={focusRef} type="date" value={targetDate} onChange={(e) => setTargetDate(e.target.value)} />
+        <p className="mt-2 text-sm text-muted-foreground">Déjala vacía para quitar la fecha meta.</p>
+      </div>
+      <Button type="submit" size="lg" className="w-full">
+        Guardar fecha
       </Button>
     </form>
   );
