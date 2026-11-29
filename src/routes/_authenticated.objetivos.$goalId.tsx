@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/constancia/AppChrome";
 import { ConfirmDelete } from "@/components/constancia/ConfirmDelete";
 import { ItemRow } from "@/components/constancia/ItemRow";
-import { BottomSheet, HabitForm, TaskForm } from "@/components/constancia/Forms";
+import { BottomSheet, GoalDateForm, HabitForm, TaskForm } from "@/components/constancia/Forms";
 import { GoalProgressView, actionsLabel } from "@/components/constancia/GoalProgress";
 import { GoalTitle } from "@/components/constancia/GoalTitle";
 import { useApp } from "@/lib/app-store";
@@ -29,9 +29,10 @@ export const Route = createFileRoute("/_authenticated/objetivos/$goalId")({
 function GoalDetail() {
   const { goalId } = Route.useParams();
   const { data, stats, today, associate, dissociate, deleteGoal, toggleTask, toggleHabit, plusOneKey } = useApp();
-  const [sheet, setSheet] = useState<"closed" | "associate" | "task" | "habit">("closed");
+  const [sheet, setSheet] = useState<"closed" | "associate" | "task" | "habit" | "date">("closed");
   const taskRef = useRef<HTMLInputElement>(null);
   const habitRef = useRef<HTMLInputElement>(null);
+  const dateRef = useRef<HTMLInputElement>(null);
   const initialPlusOneKey = useRef(plusOneKey);
   const navigate = useNavigate();
   if (!data) return null;
@@ -64,11 +65,13 @@ function GoalDetail() {
           <span className="icon-tile grid h-11 w-11 shrink-0 place-items-center">
             <Target className="h-6 w-6" aria-hidden />
           </span>
-          {goal.targetDate && (
-            <span className="inline-flex max-w-full items-center gap-2 rounded-full bg-secondary px-3 py-1 text-sm text-foreground">
-              <CalendarDays className="h-4 w-4 shrink-0" aria-hidden /> Fecha meta: {formatDayMedium(goal.targetDate)}
-            </span>
-          )}
+          {/* Like the name, the target date changes by tapping it. */}
+          <button type="button" onClick={() => setSheet("date")} aria-describedby="goal-date-hint"
+            className="inline-flex min-h-11 max-w-full items-center gap-2 rounded-full bg-secondary px-3 py-1 text-sm text-foreground transition-colors hover:bg-primary-soft focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring">
+            <CalendarDays className="h-4 w-4 shrink-0" aria-hidden />
+            {goal.targetDate ? `Fecha meta: ${formatDayMedium(goal.targetDate)}` : "Agregar fecha meta"}
+          </button>
+          <span id="goal-date-hint" className="sr-only">Toca la fecha para cambiarla o quitarla</span>
         </div>
         <GoalTitle key={goal.id} goal={goal} />
         <div className="mt-5 [&_[role=progressbar]]:mt-3 [&_[role=progressbar]]:h-3 [&_p]:text-base sm:[&_p]:text-2xl">
@@ -213,6 +216,16 @@ function GoalDetail() {
         focusRef={habitRef}
       >
         <HabitForm onDone={() => setSheet("closed")} fixedGoalId={goal.id} focusRef={habitRef} />
+      </BottomSheet>
+
+      <BottomSheet
+        open={sheet === "date"}
+        onOpenChange={(o) => !o && setSheet("closed")}
+        title="Fecha meta"
+        description={goal.title}
+        focusRef={dateRef}
+      >
+        <GoalDateForm key={goal.targetDate ?? ""} goal={goal} onDone={() => setSheet("closed")} focusRef={dateRef} />
       </BottomSheet>
     </div>
   );

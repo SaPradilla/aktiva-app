@@ -81,6 +81,8 @@ interface AppState {
   dissociate: (kind: "task" | "habit", id: string) => boolean;
   /** Elimina el objetivo; sus tareas y hábitos quedan sin objetivo y nada del historial cambia. */
   deleteGoal: (id: string, onSuccess?: () => void) => boolean;
+  /** Cambia la fecha meta del objetivo; una fecha vacía la quita. */
+  setGoalTargetDate: (id: string, targetDate: string, onSuccess?: () => void) => boolean;
   updateProfile: (patch: Partial<Pick<UserData, "name" | "timezone">>) => boolean;
   markBonusSeen: (weeks: string[]) => void;
 
@@ -421,6 +423,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [commit],
   );
 
+  const setGoalTargetDate: AppState["setGoalTargetDate"] = useCallback(
+    (id, targetDate, onSuccess) =>
+      commit(
+        (d) =>
+          d.goals.some((g) => g.id === id)
+            ? { ...d, goals: d.goals.map((g) => (g.id === id ? { ...g, targetDate: targetDate || undefined } : g)) }
+            : d,
+        onSuccess,
+      ),
+    [commit],
+  );
+
   const updateProfile: AppState["updateProfile"] = useCallback(
     (patch) => commit((d) => ({ ...d, ...patch })),
     [commit],
@@ -529,6 +543,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     associate,
     dissociate,
     deleteGoal,
+    setGoalTargetDate,
     updateProfile,
     markBonusSeen,
     advanceDay,
