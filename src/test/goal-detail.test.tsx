@@ -14,6 +14,7 @@ vi.mock("@tanstack/react-router", () => ({
     useParams: () => ({ goalId: "goal" }),
   }),
   Link: ({ children }: { children: React.ReactNode }) => <span>{children}</span>,
+  useNavigate: () => () => {},
 }));
 
 import { Route as GoalRoute } from "@/routes/_authenticated.objetivos.$goalId";

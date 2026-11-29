@@ -3,14 +3,16 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppProvider, useApp } from "@/lib/app-store";
 import { EditSheet } from "@/components/constancia/EditSheet";
+import { SaveErrorNotice } from "@/components/constancia/SaveError";
 import { loadUser, saveUser, setSession } from "@/lib/storage";
 import { computeStats, goalProgress } from "@/lib/engine";
 import type { UserData } from "@/lib/types";
 
+const navigate = vi.hoisted(() => vi.fn());
 vi.mock("@tanstack/react-router", () => ({
   createFileRoute: () => (options: { component: ComponentType }) => ({ options, useParams: () => ({ goalId: "g1" }) }),
   Link: ({ children, to }: { children: ReactNode; to: string }) => <a href={to}>{children}</a>,
-  useNavigate: () => () => {},
+  useNavigate: () => navigate,
 }));
 import { Route as GoalRoute } from "@/routes/_authenticated.objetivos.$goalId";
 import { Route as TodayRoute } from "@/routes/_authenticated.hoy";
@@ -50,6 +52,7 @@ function Harness({ initial }: { initial: string }) {
     <button onClick={() => app.deleteTask("closed")}>Intentar eliminar cerrada</button>
     {view === "today" ? <Today /> : <Goal />}
     <EditSheet />
+    {!app.editing && <SaveErrorNotice />}
   </>;
 }
 async function open(view = "goal", data = fixture()) {
@@ -68,7 +71,7 @@ function confirmDelete(label: string) {
   fireEvent.click(confirmBox().getByRole("button", { name: "Eliminar" }));
 }
 
-beforeEach(() => { localStorage.clear(); vi.spyOn(Date, "now").mockReturnValue(new Date("2026-11-05T17:00:00.000Z").getTime()); });
+beforeEach(() => { navigate.mockClear(); localStorage.clear(); vi.spyOn(Date, "now").mockReturnValue(new Date("2026-11-05T17:00:00.000Z").getTime()); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); localStorage.clear(); });
 
 describe("HU-01 Eliminar una tarea", () => {
@@ -192,5 +195,40 @@ describe("HU-03 Quitar una tarea o un hábito de un objetivo", () => {
     await open();
     expect(screen.queryByRole("button", { name: "Quitar Repasar del objetivo" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Quitar Resumir del objetivo" })).toBeVisible();
+  });
+});
+
+describe("HU-04 Eliminar un objetivo", () => {
+  it("confirma indicando lo asociado, elimina el objetivo, conserva lo asociado y vuelve a Objetivos", async () => {
+    await open();
+    const before = computeStats(user(), today);
+    fireEvent.click(screen.getByRole("button", { name: "Eliminar objetivo" }));
+    expect(confirmBox().getByText(/tiene 3 tareas y 1 hábito asociados/)).toBeVisible();
+    fireEvent.click(confirmBox().getByRole("button", { name: "Eliminar" }));
+    expect(user().goals).toHaveLength(0);
+    expect(user().tasks.map(t => t.goalId)).toEqual([undefined, undefined, undefined]);
+    expect(user().habits[0]?.goalId).toBeUndefined();
+    expect(user().completions).toEqual(fixture().completions);
+    expect(computeStats(user(), today)).toEqual(before);
+    expect(navigate).toHaveBeenCalledWith({ to: "/objetivos" });
+  });
+
+  it("cancelar no elimina el objetivo", async () => {
+    await open();
+    fireEvent.click(screen.getByRole("button", { name: "Eliminar objetivo" }));
+    fireEvent.click(confirmBox().getByRole("button", { name: "Cancelar" }));
+    expect(user()).toEqual(fixture());
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it("si falla el guardado el objetivo sigue y se puede reintentar", async () => {
+    await open();
+    fireEvent.click(screen.getByText("Simular fallo de guardado"));
+    fireEvent.click(screen.getByRole("button", { name: "Eliminar objetivo" }));
+    fireEvent.click(confirmBox().getByRole("button", { name: "Eliminar" }));
+    expect(user()).toEqual(fixture());
+    fireEvent.click(await screen.findByRole("button", { name: "Reintentar" }));
+    expect(user().goals).toHaveLength(0);
+    expect(navigate).toHaveBeenCalledWith({ to: "/objetivos" });
   });
 });
