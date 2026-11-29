@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { ArrowLeft, CalendarDays, CheckSquare, Link2, Plus, Repeat, Target } from "lucide-react";
+import { ArrowLeft, CalendarDays, CheckSquare, Link2, Plus, Repeat, Target, Unlink } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/constancia/AppChrome";
 import { ItemRow } from "@/components/constancia/ItemRow";
@@ -27,7 +27,7 @@ export const Route = createFileRoute("/_authenticated/objetivos/$goalId")({
 
 function GoalDetail() {
   const { goalId } = Route.useParams();
-  const { data, stats, today, associate, toggleTask, toggleHabit, plusOneKey } = useApp();
+  const { data, stats, today, associate, dissociate, toggleTask, toggleHabit, plusOneKey } = useApp();
   const [sheet, setSheet] = useState<"closed" | "associate" | "task" | "habit">("closed");
   const taskRef = useRef<HTMLInputElement>(null);
   const habitRef = useRef<HTMLInputElement>(null);
@@ -120,6 +120,7 @@ function GoalDetail() {
               <ItemRow key={t.id} id={`goal-task-${t.id}`} title={t.title}
                 editItem={{ kind: "task", id: t.id }}
                 checked={!!completion} disabled={closed} closedNote={closed}
+                extraAction={!closed && <RemoveFromGoal title={t.title} onRemove={() => dissociate("task", t.id)} />}
                 meta={t.dueDate ? <span className="text-base">Fecha: {formatDayMedium(t.dueDate)}</span> : undefined}
                 onToggle={() => toggleTask(t.id)} />
             );
@@ -140,6 +141,7 @@ function GoalDetail() {
                 editItem={{ kind: "habit", id: h.id }}
                 checked={!!habitCompletion(data.completions, h.id, today)} disabled={!scheduled}
                 onToggle={() => toggleHabit(h.id)}
+                extraAction={<RemoveFromGoal title={h.title} onRemove={() => dissociate("habit", h.id)} />}
                 meta={<span className="text-base"><span className="block">Completado {n} {n === 1 ? "vez" : "veces"}</span>{!scheduled && <span className="mt-1 inline-block rounded-full bg-primary-soft px-2 py-0.5 text-sm font-semibold text-foreground">No toca hoy</span>}</span>} />
             );
           })}
@@ -205,5 +207,13 @@ function GoalDetail() {
         <HabitForm onDone={() => setSheet("closed")} fixedGoalId={goal.id} focusRef={habitRef} />
       </BottomSheet>
     </div>
+  );
+}
+
+function RemoveFromGoal({ title, onRemove }: { title: string; onRemove: () => void }) {
+  return (
+    <Button variant="ghost" size="icon" type="button" className="h-11 w-11 shrink-0" aria-label={`Quitar ${title} del objetivo`} title="Quitar del objetivo" onClick={onRemove}>
+      <Unlink className="h-5 w-5" aria-hidden />
+    </Button>
   );
 }

@@ -14,6 +14,7 @@ export function ItemRow({
   onToggle,
   closedNote,
   editItem,
+  extraAction,
 }: {
   id: string;
   title: string;
@@ -23,6 +24,8 @@ export function ItemRow({
   onToggle?: () => void;
   closedNote?: boolean;
   editItem?: { kind: "task" | "habit"; id: string };
+  /** Botón adicional al final de la fila, por ejemplo "Quitar del objetivo". */
+  extraAction?: ReactNode;
 }) {
   const { openEdit } = useApp();
   // Lo de un día cerrado no se edita, sea tarea o hábito (CA-G8). Los hábitos se editan desde sus filas de hoy.
@@ -54,6 +57,7 @@ export function ItemRow({
       {canEdit && <Button variant="ghost" size="icon" type="button" className="h-11 w-11 shrink-0" aria-label="Editar" title="Editar" onClick={edit}>
         <Pencil className="h-5 w-5" aria-hidden />
       </Button>}
+      {extraAction}
     </li>
   );
 }
