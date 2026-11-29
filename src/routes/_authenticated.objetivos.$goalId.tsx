@@ -1,8 +1,9 @@
 import { useRef, useState } from "react";
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { ArrowLeft, CalendarDays, CheckSquare, Link2, Plus, Repeat, Target, Unlink } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/constancia/AppChrome";
+import { ConfirmDelete } from "@/components/constancia/ConfirmDelete";
 import { ItemRow } from "@/components/constancia/ItemRow";
 import { BottomSheet, HabitForm, TaskForm } from "@/components/constancia/Forms";
 import { GoalProgressView, actionsLabel } from "@/components/constancia/GoalProgress";
@@ -27,11 +28,12 @@ export const Route = createFileRoute("/_authenticated/objetivos/$goalId")({
 
 function GoalDetail() {
   const { goalId } = Route.useParams();
-  const { data, stats, today, associate, dissociate, toggleTask, toggleHabit, plusOneKey } = useApp();
+  const { data, stats, today, associate, dissociate, deleteGoal, toggleTask, toggleHabit, plusOneKey } = useApp();
   const [sheet, setSheet] = useState<"closed" | "associate" | "task" | "habit">("closed");
   const taskRef = useRef<HTMLInputElement>(null);
   const habitRef = useRef<HTMLInputElement>(null);
   const initialPlusOneKey = useRef(plusOneKey);
+  const navigate = useNavigate();
   if (!data) return null;
 
   const goal = data.goals.find((g) => g.id === goalId);
@@ -149,6 +151,12 @@ function GoalDetail() {
       )}
       </>}
 
+      <section aria-label="Eliminar objetivo" className="mt-10 border-t border-border pt-5">
+        <ConfirmDelete label="Eliminar objetivo" title="¿Eliminar este objetivo?"
+          description={`"${goal.title}" tiene ${count(tasks.length, "tarea", "tareas")} y ${count(habits.length, "hábito", "hábitos")} asociados. No se borran: quedan sin objetivo y siguen en Hoy. Tus puntos y tu racha no cambian.`}
+          onConfirm={() => deleteGoal(goal.id, () => navigate({ to: "/objetivos" }))} />
+      </section>
+
       <BottomSheet
         open={sheet === "associate"}
         onOpenChange={(o) => !o && setSheet("closed")}
@@ -216,4 +224,8 @@ function RemoveFromGoal({ title, onRemove }: { title: string; onRemove: () => vo
       <Unlink className="h-5 w-5" aria-hidden />
     </Button>
   );
+}
+
+function count(n: number, one: string, many: string) {
+  return `${n} ${n === 1 ? one : many}`;
 }

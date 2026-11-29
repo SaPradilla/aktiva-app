@@ -10,6 +10,7 @@ import type { UserData } from "@/lib/types";
 vi.mock("@tanstack/react-router", () => ({
   createFileRoute: () => (options: { component: ComponentType }) => ({ options, useParams: () => ({ goalId: "g1" }) }),
   Link: ({ children, to }: { children: ReactNode; to: string }) => <a href={to}>{children}</a>,
+  useNavigate: () => () => {},
 }));
 import { Route as GoalRoute } from "@/routes/_authenticated.objetivos.$goalId";
 import { Route as TodayRoute } from "@/routes/_authenticated.hoy";

@@ -79,6 +79,8 @@ interface AppState {
   associate: (kind: "task" | "habit", id: string, goalId: string) => boolean;
   /** Quita la tarea o el hábito de su objetivo sin eliminarlo; una tarea de un día cerrado no cambia. */
   dissociate: (kind: "task" | "habit", id: string) => boolean;
+  /** Elimina el objetivo; sus tareas y hábitos quedan sin objetivo y nada del historial cambia. */
+  deleteGoal: (id: string, onSuccess?: () => void) => boolean;
   updateProfile: (patch: Partial<Pick<UserData, "name" | "timezone">>) => boolean;
   markBonusSeen: (weeks: string[]) => void;
 
@@ -402,6 +404,23 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [commit, now],
   );
 
+  const deleteGoal: AppState["deleteGoal"] = useCallback(
+    (id, onSuccess) =>
+      commit(
+        (d) =>
+          d.goals.some((g) => g.id === id)
+            ? {
+                ...d,
+                goals: d.goals.filter((g) => g.id !== id),
+                tasks: d.tasks.map((t) => (t.goalId === id ? { ...t, goalId: undefined } : t)),
+                habits: d.habits.map((h) => (h.goalId === id ? { ...h, goalId: undefined } : h)),
+              }
+            : d,
+        onSuccess,
+      ),
+    [commit],
+  );
+
   const updateProfile: AppState["updateProfile"] = useCallback(
     (patch) => commit((d) => ({ ...d, ...patch })),
     [commit],
@@ -509,6 +528,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     renameGoal,
     associate,
     dissociate,
+    deleteGoal,
     updateProfile,
     markBonusSeen,
     advanceDay,
