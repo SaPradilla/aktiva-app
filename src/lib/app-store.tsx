@@ -54,6 +54,8 @@ interface AppState {
   updateHabit: (id: string, input: { title: string; frequency: "daily" | "specific"; days: number[]; goalId?: string }, onSuccess?: () => void) => boolean;
   /** Elimina una tarea pendiente o completada hoy; las de un día cerrado no se tocan. */
   deleteTask: (id: string, onSuccess?: () => void) => boolean;
+  /** Elimina un hábito; los días cerrados que completó siguen sumando puntos y racha. */
+  deleteHabit: (id: string, onSuccess?: () => void) => boolean;
 
   register: (name: string, email: string) => "ok" | "exists" | "save";
   login: (email: string) => boolean;
@@ -325,6 +327,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return { ...d, tasks: d.tasks.filter(t => t.id !== id), completions: d.completions.filter(c => c !== completion) };
   }, onSuccess), [commit, now]);
 
+  const deleteHabit: AppState["deleteHabit"] = useCallback((id, onSuccess) => commit(d => {
+    if (!d.habits.some(h => h.id === id)) return d;
+    const currentDay = localDayOf(now(), d.timezone);
+    // Closed days are history and keep counting; only today's mark leaves with the habit.
+    return { ...d, habits: d.habits.filter(h => h.id !== id),
+      completions: d.completions.filter(c => !(c.kind === "habit" && c.refId === id && c.localDay === currentDay)) };
+  }, onSuccess), [commit, now]);
+
   const openEdit = useCallback((kind: "task" | "habit", id: string) => {
     const current = dataRef.current;
     if (!current) return;
@@ -472,6 +482,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     updateTask,
     updateHabit,
     deleteTask,
+    deleteHabit,
     register,
     login,
     loginExample,

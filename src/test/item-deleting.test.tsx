@@ -130,3 +130,37 @@ describe("HU-01 Eliminar una tarea", () => {
     expect(user().tasks.some(t => t.id === "pending")).toBe(false);
   });
 });
+
+describe("HU-02 Eliminar un hábito", () => {
+  it.each(["goal", "today"])("confirma y elimina el hábito desde %s sin bajar puntos ni racha", async view => {
+    await open(view);
+    const before = computeStats(user(), today);
+    fireEvent.click(screen.getAllByRole("button", { name: "Estudiar" })[0] ?? missing());
+    confirmDelete("Eliminar hábito");
+    await closed();
+    expect(user().habits).toHaveLength(0);
+    expect(screen.queryByRole("button", { name: "Estudiar" })).not.toBeInTheDocument();
+    expect(user().completions).toEqual(fixture().completions);
+    expect(computeStats(user(), today)).toEqual(before);
+    expect(progress().habitCount).toBe(0);
+  });
+
+  it("si lo completé hoy solo se quita el punto de hoy", async () => {
+    const data = fixture();
+    data.completions.push({ id: "hoy", kind: "habit", refId: "on", localDay: today, atUTC: "2026-11-05T16:30:00.000Z" });
+    await open("goal", data);
+    fireEvent.click(screen.getAllByRole("button", { name: "Estudiar" })[0] ?? missing());
+    confirmDelete("Eliminar hábito");
+    await closed();
+    expect(user().completions.map(c => c.id)).toEqual(["ct", "cd", "ch"]);
+    expect(computeStats(user(), today).streak).toBe(computeStats(data, today).streak);
+  });
+
+  it("cancelar deja el hábito igual", async () => {
+    await open();
+    fireEvent.click(screen.getAllByRole("button", { name: "Estudiar" })[0] ?? missing());
+    fireEvent.click(sheet().getByRole("button", { name: "Eliminar hábito" }));
+    fireEvent.click(confirmBox().getByRole("button", { name: "Cancelar" }));
+    expect(user()).toEqual(fixture());
+  });
+});
