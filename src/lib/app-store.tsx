@@ -10,7 +10,9 @@ import {
   type ReactNode,
 } from "react";
 import { localDayOf } from "./dates";
-import { computeStats, habitCompletion, isHabitScheduled, taskCompletion, type Stats } from "./engine";
+import { CuentaUsuario } from "./cuenta";
+import { motor, type Stats } from "./engine";
+import { Habito, RegistroCompletados } from "./models";
 import { EXAMPLE_EMAIL, emptyUserData, exampleUserData, newId } from "./seed";
 import {
   SaveError,
@@ -25,7 +27,6 @@ import {
   userExists,
 } from "./storage";
 import type { UserData } from "./types";
-import { revisedHabitSchedule } from "./habit-schedule";
 
 const DAY_MS = 86_400_000;
 
@@ -50,8 +51,16 @@ interface AppState {
   editing: { kind: "task" | "habit"; id: string } | null;
   openEdit: (kind: "task" | "habit", id: string) => void;
   closeEdit: () => void;
-  updateTask: (id: string, input: { title: string; dueDate?: string; goalId?: string }, onSuccess?: () => void) => boolean;
-  updateHabit: (id: string, input: { title: string; frequency: "daily" | "specific"; days: number[]; goalId?: string }, onSuccess?: () => void) => boolean;
+  updateTask: (
+    id: string,
+    input: { title: string; dueDate?: string; goalId?: string },
+    onSuccess?: () => void,
+  ) => boolean;
+  updateHabit: (
+    id: string,
+    input: { title: string; frequency: "daily" | "specific"; days: number[]; goalId?: string },
+    onSuccess?: () => void,
+  ) => boolean;
   /** Elimina una tarea pendiente o completada hoy; las de un día cerrado no se tocan. */
   deleteTask: (id: string, onSuccess?: () => void) => boolean;
   /** Elimina un hábito; los días cerrados que completó siguen sumando puntos y racha. */
@@ -135,13 +144,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [now, data?.timezone, tick],
   );
 
-  const stats = useMemo(() => (data ? computeStats(data, today) : null), [data, today]);
+  const stats = useMemo(() => (data ? motor.estadisticas(data, today) : null), [data, today]);
 
   // El avatar nunca retrocede: si se alcanza una etapa nueva, se guarda y se celebra.
   useEffect(() => {
     if (!data || !stats) return;
     if (stats.stage > data.maxStage) {
-      const next = { ...data, maxStage: stats.stage };
+      const next = new CuentaUsuario(data, today).alcanzarEtapa(stats.stage);
       try {
         saveUser(next, { ignoreSimulatedFailure: true });
       } catch {
@@ -150,7 +159,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setData(next);
       setCelebration(stats.stage);
     }
-  }, [data, stats]);
+  }, [data, stats, today]);
 
   const commit = useCallback(
     (mutator: Mutator, onSuccess?: () => void): boolean => {
@@ -185,268 +194,149 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [data],
   );
 
+  const cuenta = useCallback((d: UserData) => CuentaUsuario.en(d, now()), [now]);
+
   const toggleTask = useCallback(
     (taskId: string) => {
       if (!data) return;
-      const existing = taskCompletion(data.completions, taskId);
+      const existing = new RegistroCompletados(data.completions).deTarea(taskId);
       if (existing) {
         if (existing.localDay !== today) return; // día cerrado: inmutable
-        commit((d) => ({ ...d, completions: d.completions.filter((c) => c.id !== existing.id) }));
+        commit((d) => cuenta(d).quitarCompletado(existing.id));
       } else {
         const at = now();
         commit(
-          (d) => ({
-            ...d,
-            completions: [
-              ...d.completions,
-              {
-                id: newId("c"),
-                kind: "task",
-                refId: taskId,
-                localDay: localDayOf(at, d.timezone),
-                atUTC: at.toISOString(),
-                title: d.tasks.find((t) => t.id === taskId)?.title,
-              },
-            ],
-          }),
+          (d) => cuenta(d).registrarCompletado("task", taskId, newId("c"), at),
           () => setPlusOneKey((k) => k + 1),
         );
       }
     },
-    [data, today, commit, now],
+    [data, today, commit, now, cuenta],
   );
 
   const toggleHabit = useCallback(
     (habitId: string) => {
       if (!data) return;
       const habit = data.habits.find((h) => h.id === habitId);
-      if (!habit || !isHabitScheduled(habit, today)) return;
-      const existing = habitCompletion(data.completions, habitId, today);
+      if (!habit || !Habito.desde(habit).estaProgramadoEn(today)) return;
+      const existing = new RegistroCompletados(data.completions).deHabito(habitId, today);
       if (existing) {
-        commit((d) => ({ ...d, completions: d.completions.filter((c) => c.id !== existing.id) }));
+        commit((d) => cuenta(d).quitarCompletado(existing.id));
       } else {
         const at = now();
         commit(
-          (d) => ({
-            ...d,
-            completions: [
-              ...d.completions,
-              {
-                id: newId("c"),
-                kind: "habit",
-                refId: habitId,
-                localDay: localDayOf(at, d.timezone),
-                atUTC: at.toISOString(),
-                title: d.habits.find((h) => h.id === habitId)?.title,
-              },
-            ],
-          }),
+          (d) => cuenta(d).registrarCompletado("habit", habitId, newId("c"), at),
           () => setPlusOneKey((k) => k + 1),
         );
       }
     },
-    [data, today, commit, now],
+    [data, today, commit, now, cuenta],
   );
 
   const addTask: AppState["addTask"] = useCallback(
     (input, onSuccess) => {
       const createdAt = now().toISOString();
       const id = newId("task");
-      return commit(
-        (d) => ({
-          ...d,
-          tasks: [
-            ...d.tasks,
-            {
-              id,
-              title: input.title.trim(),
-              dueDate: input.dueDate || undefined,
-              goalId: input.goalId || undefined,
-              createdAt,
-            },
-          ],
-        }),
-        onSuccess,
-      );
+      return commit((d) => cuenta(d).agregarTarea(id, input, createdAt), onSuccess);
     },
-    [commit, now],
+    [commit, now, cuenta],
   );
 
   const addHabit: AppState["addHabit"] = useCallback(
     (input, onSuccess) => {
       const createdAt = now().toISOString();
       const id = newId("habit");
-      return commit(
-        (d) => ({
-          ...d,
-          habits: [
-            ...d.habits,
-            {
-              id,
-              title: input.title.trim(),
-              frequency: input.frequency,
-              days: input.frequency === "daily" ? [] : [...input.days].sort(),
-              goalId: input.goalId || undefined,
-              createdAt,
-            },
-          ],
-        }),
-        onSuccess,
-      );
+      return commit((d) => cuenta(d).agregarHabito(id, input, createdAt), onSuccess);
     },
-    [commit, now],
+    [commit, now, cuenta],
   );
 
-  const updateTask: AppState["updateTask"] = useCallback((id, input, onSuccess) => {
-    if (!input.title.trim()) return false;
-    return commit(d => {
-      const completion = taskCompletion(d.completions, id);
-      const currentDay = localDayOf(now(), d.timezone);
-      if (!d.tasks.some(t => t.id === id) || (completion && completion.localDay !== currentDay)) return d;
-      return { ...d, tasks: d.tasks.map(t => t.id === id ? { ...t, title: input.title.trim(), dueDate: input.dueDate || undefined, goalId: input.goalId || undefined } : t) };
-    }, onSuccess);
-  }, [commit, now]);
+  const updateTask: AppState["updateTask"] = useCallback(
+    (id, input, onSuccess) => {
+      if (!input.title.trim()) return false;
+      return commit((d) => cuenta(d).editarTarea(id, input), onSuccess);
+    },
+    [commit, cuenta],
+  );
 
-  const updateHabit: AppState["updateHabit"] = useCallback((id, input, onSuccess) => {
-    if (!input.title.trim() || (input.frequency === "specific" && input.days.length === 0)) return false;
-    return commit(d => {
-      if (!d.habits.some(h => h.id === id)) return d;
-      return { ...d, habits: d.habits.map(h => {
-        if (h.id !== id) return h;
-        const days = input.frequency === "daily" ? [] : [...input.days].sort((a, b) => a - b);
-        const currentDay = localDayOf(now(), d.timezone);
-        const next = { ...h, frequency: input.frequency, days };
-        // Also revise when today should be scheduled but a pending revision (saved under the old tomorrow-only rule) still excludes it.
-        const changed = h.frequency !== input.frequency || h.days.join(",") !== days.join(",")
-          || isHabitScheduled({ ...next, scheduleHistory: undefined }, currentDay) !== isHabitScheduled(h, currentDay);
-        return { ...next, title: input.title.trim(), goalId: input.goalId || undefined,
-          scheduleHistory: changed ? revisedHabitSchedule(h, input.frequency, days, currentDay) : h.scheduleHistory };
-      }) };
-    }, onSuccess);
-  }, [commit, now]);
+  const updateHabit: AppState["updateHabit"] = useCallback(
+    (id, input, onSuccess) => {
+      if (!input.title.trim() || (input.frequency === "specific" && input.days.length === 0))
+        return false;
+      return commit((d) => cuenta(d).editarHabito(id, input), onSuccess);
+    },
+    [commit, cuenta],
+  );
 
-  const deleteTask: AppState["deleteTask"] = useCallback((id, onSuccess) => commit(d => {
-    const completion = taskCompletion(d.completions, id);
-    const currentDay = localDayOf(now(), d.timezone);
-    if (!d.tasks.some(t => t.id === id) || (completion && completion.localDay !== currentDay)) return d;
-    // Today's completion goes with the task, like unchecking it first; closed days keep their points.
-    return { ...d, tasks: d.tasks.filter(t => t.id !== id), completions: d.completions.filter(c => c !== completion) };
-  }, onSuccess), [commit, now]);
+  const deleteTask: AppState["deleteTask"] = useCallback(
+    (id, onSuccess) => commit((d) => cuenta(d).eliminarTarea(id), onSuccess),
+    [commit, cuenta],
+  );
 
-  const deleteHabit: AppState["deleteHabit"] = useCallback((id, onSuccess) => commit(d => {
-    if (!d.habits.some(h => h.id === id)) return d;
-    const currentDay = localDayOf(now(), d.timezone);
-    // Closed days are history and keep counting; only today's mark leaves with the habit.
-    return { ...d, habits: d.habits.filter(h => h.id !== id),
-      completions: d.completions.filter(c => !(c.kind === "habit" && c.refId === id && c.localDay === currentDay)) };
-  }, onSuccess), [commit, now]);
+  const deleteHabit: AppState["deleteHabit"] = useCallback(
+    (id, onSuccess) => commit((d) => cuenta(d).eliminarHabito(id), onSuccess),
+    [commit, cuenta],
+  );
 
-  const openEdit = useCallback((kind: "task" | "habit", id: string) => {
-    const current = dataRef.current;
-    if (!current) return;
-    if (kind === "task") {
-      const completion = taskCompletion(current.completions, id);
-      if (completion && completion.localDay !== localDayOf(now(), current.timezone)) return;
-    }
-    setSaveError(null);
-    setEditing({ kind, id });
-  }, [now]);
+  const openEdit = useCallback(
+    (kind: "task" | "habit", id: string) => {
+      const current = dataRef.current;
+      if (!current) return;
+      if (kind === "task" && cuenta(current).tareaCerrada(id)) return;
+      setSaveError(null);
+      setEditing({ kind, id });
+    },
+    [cuenta],
+  );
 
   const addGoal: AppState["addGoal"] = useCallback(
     (input, onSuccess) => {
       const createdAt = now().toISOString();
       const id = newId("goal");
-      return commit(
-        (d) => ({
-          ...d,
-          goals: [
-            ...d.goals,
-            { id, title: input.title.trim(), targetDate: input.targetDate || undefined, createdAt },
-          ],
-        }),
-        onSuccess,
-      );
+      return commit((d) => cuenta(d).agregarObjetivo(id, input, createdAt), onSuccess);
     },
-    [commit, now],
+    [commit, now, cuenta],
   );
 
   const renameGoal: AppState["renameGoal"] = useCallback(
     (id, title, onSuccess) => {
       const next = title.trim();
       if (!next) return false;
-      return commit(
-        (d) =>
-          d.goals.some((g) => g.id === id)
-            ? { ...d, goals: d.goals.map((g) => (g.id === id ? { ...g, title: next } : g)) }
-            : d,
-        onSuccess,
-      );
+      return commit((d) => cuenta(d).renombrarObjetivo(id, next), onSuccess);
     },
-    [commit],
+    [commit, cuenta],
   );
 
   const associate: AppState["associate"] = useCallback(
-    (kind, id, goalId) =>
-      commit((d) =>
-        kind === "task"
-          ? { ...d, tasks: d.tasks.map((t) => (t.id === id ? { ...t, goalId } : t)) }
-          : { ...d, habits: d.habits.map((h) => (h.id === id ? { ...h, goalId } : h)) },
-      ),
-    [commit],
+    (kind, id, goalId) => commit((d) => cuenta(d).asociar(kind, id, goalId)),
+    [commit, cuenta],
   );
 
   const dissociate: AppState["dissociate"] = useCallback(
-    (kind, id) =>
-      commit((d) => {
-        if (kind === "habit") return { ...d, habits: d.habits.map((h) => (h.id === id ? { ...h, goalId: undefined } : h)) };
-        const completion = taskCompletion(d.completions, id);
-        if (completion && completion.localDay !== localDayOf(now(), d.timezone)) return d;
-        return { ...d, tasks: d.tasks.map((t) => (t.id === id ? { ...t, goalId: undefined } : t)) };
-      }),
-    [commit, now],
+    (kind, id) => commit((d) => cuenta(d).desasociar(kind, id)),
+    [commit, cuenta],
   );
 
   const deleteGoal: AppState["deleteGoal"] = useCallback(
-    (id, onSuccess) =>
-      commit(
-        (d) =>
-          d.goals.some((g) => g.id === id)
-            ? {
-                ...d,
-                goals: d.goals.filter((g) => g.id !== id),
-                tasks: d.tasks.map((t) => (t.goalId === id ? { ...t, goalId: undefined } : t)),
-                habits: d.habits.map((h) => (h.goalId === id ? { ...h, goalId: undefined } : h)),
-              }
-            : d,
-        onSuccess,
-      ),
-    [commit],
+    (id, onSuccess) => commit((d) => cuenta(d).eliminarObjetivo(id), onSuccess),
+    [commit, cuenta],
   );
 
   const setGoalTargetDate: AppState["setGoalTargetDate"] = useCallback(
     (id, targetDate, onSuccess) =>
-      commit(
-        (d) =>
-          d.goals.some((g) => g.id === id)
-            ? { ...d, goals: d.goals.map((g) => (g.id === id ? { ...g, targetDate: targetDate || undefined } : g)) }
-            : d,
-        onSuccess,
-      ),
-    [commit],
+      commit((d) => cuenta(d).cambiarFechaMeta(id, targetDate), onSuccess),
+    [commit, cuenta],
   );
 
   const updateProfile: AppState["updateProfile"] = useCallback(
-    (patch) => commit((d) => ({ ...d, ...patch })),
-    [commit],
+    (patch) => commit((d) => cuenta(d).actualizarPerfil(patch)),
+    [commit, cuenta],
   );
 
   const markBonusSeen = useCallback(
     (weeks: string[]) => {
       if (!data || weeks.length === 0) return;
-      const next = {
-        ...data,
-        seenBonusWeeks: Array.from(new Set([...data.seenBonusWeeks, ...weeks])),
-      };
+      const next = cuenta(data).marcarBonosVistos(weeks);
       try {
         saveUser(next, { ignoreSimulatedFailure: true });
         setData(next);
@@ -454,7 +344,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         /* se reintentará en la próxima visita */
       }
     },
-    [data],
+    [data, cuenta],
   );
 
   const register: AppState["register"] = useCallback((name, email) => {
@@ -524,7 +414,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     plusOneKey,
     editing,
     openEdit,
-    closeEdit: () => { setEditing(null); setSaveError(null); },
+    closeEdit: () => {
+      setEditing(null);
+      setSaveError(null);
+    },
     updateTask,
     updateHabit,
     deleteTask,
