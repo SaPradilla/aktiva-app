@@ -7,6 +7,7 @@ import { FieldError, FieldLabel } from "@/components/constancia/Field";
 import { PublicShell } from "@/components/constancia/PublicShell";
 import { Aviso, PolicyDialog } from "@/components/constancia/texts";
 import { SAVE_ERROR_TEXT } from "@/components/constancia/SaveError";
+import { LoadErrorNotice } from "@/components/constancia/LoadError";
 import { useApp } from "@/lib/app-store";
 
 export const Route = createFileRoute("/")({
@@ -33,7 +34,7 @@ export const Route = createFileRoute("/")({
 type Errors = Partial<Record<"name" | "email" | "password" | "policy" | "form", string>>;
 
 function Registro() {
-  const { hydrated, data, register, loginExample } = useApp();
+  const { hydrated, data, register, loginExample, loadError } = useApp();
   const navigate = useNavigate();
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -41,23 +42,31 @@ function Registro() {
   const [accepted, setAccepted] = useState(false);
   const [policyOpen, setPolicyOpen] = useState(false);
   const [errors, setErrors] = useState<Errors>({});
+  const [submitting, setSubmitting] = useState(false);
+  const [confirmation, setConfirmation] = useState(false);
 
   useEffect(() => {
     if (hydrated && data) navigate({ to: "/hoy" });
   }, [hydrated, data, navigate]);
 
-  const submit = (e: FormEvent) => {
+  const submit = async (e: FormEvent) => {
     e.preventDefault();
+    if (submitting || !hydrated) return;
+    setConfirmation(false);
     const next: Errors = {};
     if (!name.trim()) next.name = "Escribe tu nombre.";
     if (!/^\S+@\S+\.\S+$/.test(email.trim())) next.email = "Escribe un correo válido, por ejemplo nombre@universidad.edu.co.";
     if (password.length < 8) next.password = "La contraseña debe tener al menos 8 caracteres.";
     if (!accepted) next.policy = "Para crear tu cuenta, acepta la política de tratamiento de datos personales.";
     if (Object.keys(next).length === 0) {
-      const result = register(name, email);
+      setSubmitting(true);
+      const result = await register(name, email, password);
+      setSubmitting(false);
       if (result === "exists") next.email = "Ya existe una cuenta con este correo. Puedes iniciar sesión.";
+      if (result === "invalid-email") next.email = "No pudimos usar este correo. Revisa que esté bien escrito o usa otro.";
       if (result === "save") next.form = SAVE_ERROR_TEXT;
-      if (result === "ok") navigate({ to: "/hoy" });
+      if (result === "confirm") setConfirmation(true);
+      if (result === "unconfigured") next.form = "El servidor no está configurado. Puedes usar la cuenta de ejemplo.";
     }
     setErrors(next);
     const first = (["name", "email", "password", "policy"] as const).find((k) => next[k]);
@@ -139,8 +148,12 @@ function Registro() {
         <Aviso />
 
         {errors.form && <FieldError id="reg-form-error">{errors.form}</FieldError>}
+        {loadError && <LoadErrorNotice />}
+        {confirmation && (
+          <p role="status">Revisa tu correo y abre el enlace de confirmación para activar tu cuenta.</p>
+        )}
 
-        <Button type="submit" size="lg" className="w-full">
+        <Button type="submit" size="lg" className="w-full" disabled={submitting || !hydrated}>
           Crear cuenta
         </Button>
         <Button
@@ -148,6 +161,7 @@ function Registro() {
           variant="outline"
           size="lg"
           className="w-full"
+          disabled={submitting}
           onClick={() => {
             loginExample();
             navigate({ to: "/hoy" });

@@ -9,6 +9,9 @@ import {
   type Context,
   type ReactNode,
 } from "react";
+import type { User } from "@supabase/supabase-js";
+import { RepositorioSupabase } from "./repositorio-supabase";
+import { getSupabase, supabaseForUser } from "./supabase";
 import { localDayOf } from "./dates";
 import { CuentaUsuario } from "./cuenta";
 import { motor, type Stats } from "./engine";
@@ -24,7 +27,6 @@ import {
   setClockOffset,
   setSession,
   simulateNextSaveFailure,
-  userExists,
 } from "./storage";
 import type { UserData } from "./types";
 
@@ -36,7 +38,35 @@ interface SaveErrorState {
   retry: () => void;
 }
 
+type RegisterResult = "ok" | "exists" | "invalid-email" | "save" | "confirm" | "unconfigured";
+type LoginResult = "ok" | "invalid" | "unconfigured";
+
+interface PendingSave {
+  mutator: Mutator;
+  onSuccess: (() => void) | undefined;
+  background: boolean;
+}
+
+interface RemoteAccount {
+  id: string;
+  repo: RepositorioSupabase;
+  ready: Promise<boolean>;
+  saves: Promise<void>;
+  pending: PendingSave[];
+  recovering: boolean;
+  signingOut: boolean;
+}
+
+function isVersionConflict(error: unknown): boolean {
+  if (!(error instanceof SaveError)) return false;
+  const cause: unknown = error.cause;
+  return typeof cause === "object" && cause !== null && "code" in cause && cause.code === "40001";
+}
+
 interface AppState {
+  loadError: boolean;
+  retryLoad: () => void;
+  isExample: boolean;
   hydrated: boolean;
   data: UserData | null;
   stats: Stats | null;
@@ -66,10 +96,10 @@ interface AppState {
   /** Elimina un hábito; los días cerrados que completó siguen sumando puntos y racha. */
   deleteHabit: (id: string, onSuccess?: () => void) => boolean;
 
-  register: (name: string, email: string) => "ok" | "exists" | "save";
-  login: (email: string) => boolean;
+  register: (name: string, email: string, password: string) => Promise<RegisterResult>;
+  login: (email: string, password: string) => Promise<LoginResult>;
   loginExample: () => void;
-  logout: () => void;
+  logout: () => Promise<boolean>;
 
   commit: (mutator: Mutator, onSuccess?: () => void) => boolean;
   toggleTask: (taskId: string) => void;
@@ -120,21 +150,120 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [plusOneKey, setPlusOneKey] = useState(0);
   const [editing, setEditing] = useState<AppState["editing"]>(null);
   const dataRef = useRef<UserData | null>(null);
-  dataRef.current = data;
+  const remote = useRef<RemoteAccount | null>(null);
+  const demo = useRef(false);
+  const [loadError, setLoadError] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
 
-  // Carga inicial desde localStorage (solo en el navegador).
-  useEffect(() => {
-    setOffsetDays(getClockOffset());
-    const email = getSession();
-    if (email) {
-      const u = loadUser(email);
-      if (u) setData(u);
-      else setSession(null);
-    }
-    setHydrated(true);
-    const id = window.setInterval(() => setTick((t) => t + 1), 30_000);
-    return () => window.clearInterval(id);
+  const publish = useCallback((next: UserData | null) => {
+    dataRef.current = next;
+    setData(next);
   }, []);
+
+  const clearAccount = useCallback(() => {
+    remote.current = null;
+    publish(null);
+    setSaveError(null);
+    setEditing(null);
+    setCelebration(null);
+    setPlusOneKey(0);
+  }, [publish]);
+
+  const loadAccount = useCallback((user?: User): Promise<boolean> => {
+    if (demo.current) return Promise.resolve(true);
+    if (user && remote.current?.id === user.id) return remote.current.ready;
+    clearAccount();
+    setOffsetDays(0);
+    setLoadError(false);
+    if (!user) {
+      setHydrated(true);
+      return Promise.resolve(true);
+    }
+
+    setHydrated(false);
+    const client = getSupabase()!;
+    const repo = new RepositorioSupabase(supabaseForUser(client, user.id), user.id);
+    const account: RemoteAccount = {
+      id: user.id,
+      repo,
+      saves: Promise.resolve(),
+      pending: [],
+      recovering: false,
+      signingOut: false,
+      ready: Promise.resolve().then(async () => {
+        try {
+          let initial = await repo.cargar();
+          if (remote.current !== account) return false;
+          if (!initial) {
+            const name = user.user_metadata["name"];
+            initial = emptyUserData(typeof name === "string" ? name : "", user.email ?? "");
+            try {
+              await repo.guardar(initial);
+            } catch (error) {
+              if (!isVersionConflict(error)) throw error;
+              initial = await repo.cargar();
+              if (!initial) throw error;
+            }
+          }
+          if (remote.current !== account) return false;
+          publish(initial);
+          setHydrated(true);
+          return true;
+        } catch {
+          if (remote.current === account) setLoadError(true);
+          return false;
+        }
+      }),
+    };
+    remote.current = account;
+    return account.ready;
+  }, [clearAccount, publish]);
+
+  useEffect(() => {
+    let active = true;
+    let authEvents = 0;
+    let subscription: { unsubscribe: () => void } | undefined;
+    setHydrated(false);
+    setLoadError(false);
+    try {
+      const email = getSession();
+      const example = email === EXAMPLE_EMAIL ? loadUser(email) : null;
+      demo.current = Boolean(example);
+      if (example) {
+        publish(example);
+        setOffsetDays(getClockOffset());
+        setHydrated(true);
+      } else {
+        if (email) setSession(null);
+        const client = getSupabase();
+        if (!client) {
+          void loadAccount();
+        } else {
+          subscription = client.auth.onAuthStateChange((event, session) => {
+            if (!active || demo.current || event === "INITIAL_SESSION") return;
+            authEvents++;
+            void loadAccount(session?.user);
+          }).data.subscription;
+          void client.auth.getSession().then(({ data, error }) => {
+            if (!active || authEvents || demo.current) return;
+            if (error) setLoadError(true);
+            else void loadAccount(data.session?.user);
+          }).catch(() => {
+            if (active && !authEvents && !demo.current) setLoadError(true);
+          });
+        }
+      }
+    } catch {
+      setLoadError(true);
+    }
+    const id = window.setInterval(() => setTick((t) => t + 1), 30_000);
+    return () => {
+      active = false;
+      remote.current = null;
+      subscription?.unsubscribe();
+      window.clearInterval(id);
+    };
+  }, [loadAccount, loadAttempt, publish]);
 
   const now = useCallback(() => new Date(Date.now() + offsetDays * DAY_MS), [offsetDays]);
 
@@ -146,98 +275,150 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const stats = useMemo(() => (data ? motor.estadisticas(data, today) : null), [data, today]);
 
-  // El avatar nunca retrocede: si se alcanza una etapa nueva, se guarda y se celebra.
-  useEffect(() => {
-    if (!data || !stats) return;
-    if (stats.stage > data.maxStage) {
-      const next = new CuentaUsuario(data, today).alcanzarEtapa(stats.stage);
-      try {
-        saveUser(next, { ignoreSimulatedFailure: true });
-      } catch {
-        return;
-      }
-      setData(next);
-      setCelebration(stats.stage);
-    }
-  }, [data, stats, today]);
-
   const commit = useCallback(
-    (mutator: Mutator, onSuccess?: () => void): boolean => {
-      if (!data) return false;
-      const attempt = (): boolean => {
-        const current = dataRef.current;
-        if (!current) return false;
-        const next = mutator(current);
-        if (next === current) return false;
+    (mutator: Mutator, onSuccess?: () => void, background = false): boolean => {
+      const before = dataRef.current;
+      const account = remote.current;
+      if (!before || account?.signingOut || account?.recovering) return false;
+      const next = mutator(before);
+      if (next === before) return false;
+
+      if (!account) {
         try {
-          saveUser(next);
-        } catch (e) {
-          if (e instanceof SaveError) {
-            setSaveError({
-              retry: () => {
-                setSaveError(null);
-                attempt();
-              },
-            });
-            return false;
-          }
-          throw e;
+          saveUser(next, { ignoreSimulatedFailure: background });
+        } catch (error) {
+          if (!(error instanceof SaveError)) throw error;
+          if (!background) setSaveError({ retry: () => {
+            setSaveError(null);
+            commit(mutator, onSuccess);
+          } });
+          return false;
         }
-        setSaveError(null);
-        dataRef.current = next;
-        setData(next);
+        if (!background) setSaveError(null);
+        publish(next);
         onSuccess?.();
         return true;
-      };
-      return attempt();
+      }
+
+      const entry = { mutator, onSuccess, background };
+      account.pending.push(entry);
+      if (!background) setSaveError(null);
+      publish(next);
+      account.saves = account.saves.then(async () => {
+        if (remote.current !== account || account.pending[0] !== entry) return;
+        try {
+          await account.repo.guardar(next);
+        } catch (error) {
+          if (remote.current !== account) return;
+          // Later snapshots depend on the failed write. Invalidate them together.
+          const failed = account.pending.splice(0);
+          publish(before);
+          const retry = async () => {
+            if (remote.current !== account || account.signingOut || account.recovering) return;
+            if (isVersionConflict(error)) {
+              account.recovering = true;
+              try {
+                await account.saves;
+                const latest = await account.repo.cargar();
+                if (remote.current !== account || account.signingOut || !latest) return;
+                publish(latest);
+              } catch {
+                return;
+              } finally {
+                account.recovering = false;
+              }
+            }
+            setSaveError(null);
+            for (const change of failed) {
+              commit(change.mutator, change.onSuccess, change.background);
+            }
+          };
+          setSaveError({ retry: () => void retry() });
+          return;
+        }
+        if (remote.current !== account) return;
+        account.pending.shift();
+        onSuccess?.();
+      });
+      return true;
     },
-    [data],
+    [publish],
   );
+
+  useEffect(() => {
+    if (!data || !stats || saveError || stats.stage <= data.maxStage) return;
+    commit(
+      (current) => stats.stage > current.maxStage
+        ? new CuentaUsuario(current, today).alcanzarEtapa(stats.stage)
+        : current,
+      () => setCelebration(stats.stage),
+      true,
+    );
+  }, [data, stats, today, saveError, commit]);
 
   const cuenta = useCallback((d: UserData) => CuentaUsuario.en(d, now()), [now]);
 
   const toggleTask = useCallback(
     (taskId: string) => {
-      if (!data) return;
-      const existing = new RegistroCompletados(data.completions).deTarea(taskId);
+      const current = dataRef.current;
+      if (!current) return;
+      const existing = new RegistroCompletados(current.completions).deTarea(taskId);
       if (existing) {
         if (existing.localDay !== today) return; // día cerrado: inmutable
         commit((d) => cuenta(d).quitarCompletado(existing.id));
       } else {
         const at = now();
+        const id = newId("c");
         commit(
-          (d) => cuenta(d).registrarCompletado("task", taskId, newId("c"), at),
+          (d) =>
+            !d.tasks.some((task) => task.id === taskId) ||
+            new RegistroCompletados(d.completions).deTarea(taskId)
+              ? d
+              : cuenta(d).registrarCompletado("task", taskId, id, at),
           () => setPlusOneKey((k) => k + 1),
         );
       }
     },
-    [data, today, commit, now, cuenta],
+    [today, commit, now, cuenta],
   );
 
   const toggleHabit = useCallback(
     (habitId: string) => {
-      if (!data) return;
-      const habit = data.habits.find((h) => h.id === habitId);
+      const current = dataRef.current;
+      if (!current) return;
+      const habit = current.habits.find((h) => h.id === habitId);
       if (!habit || !Habito.desde(habit).estaProgramadoEn(today)) return;
-      const existing = new RegistroCompletados(data.completions).deHabito(habitId, today);
+      const existing = new RegistroCompletados(current.completions).deHabito(habitId, today);
       if (existing) {
         commit((d) => cuenta(d).quitarCompletado(existing.id));
       } else {
         const at = now();
+        const id = newId("c");
         commit(
-          (d) => cuenta(d).registrarCompletado("habit", habitId, newId("c"), at),
+          (d) => {
+            const day = localDayOf(at, d.timezone);
+            const latest = d.habits.find((h) => h.id === habitId);
+            if (
+              !latest || !Habito.desde(latest).estaProgramadoEn(day) ||
+              new RegistroCompletados(d.completions).deHabito(habitId, day)
+            ) return d;
+            return cuenta(d).registrarCompletado("habit", habitId, id, at);
+          },
           () => setPlusOneKey((k) => k + 1),
         );
       }
     },
-    [data, today, commit, now, cuenta],
+    [today, commit, now, cuenta],
   );
 
   const addTask: AppState["addTask"] = useCallback(
     (input, onSuccess) => {
       const createdAt = now().toISOString();
       const id = newId("task");
-      return commit((d) => cuenta(d).agregarTarea(id, input, createdAt), onSuccess);
+      return commit(
+        (d) => d.tasks.some((task) => task.id === id) ? d : cuenta(d).agregarTarea(id, input, createdAt),
+        onSuccess,
+      );
     },
     [commit, now, cuenta],
   );
@@ -246,7 +427,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     (input, onSuccess) => {
       const createdAt = now().toISOString();
       const id = newId("habit");
-      return commit((d) => cuenta(d).agregarHabito(id, input, createdAt), onSuccess);
+      return commit(
+        (d) => d.habits.some((habit) => habit.id === id) ? d : cuenta(d).agregarHabito(id, input, createdAt),
+        onSuccess,
+      );
     },
     [commit, now, cuenta],
   );
@@ -293,7 +477,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     (input, onSuccess) => {
       const createdAt = now().toISOString();
       const id = newId("goal");
-      return commit((d) => cuenta(d).agregarObjetivo(id, input, createdAt), onSuccess);
+      return commit(
+        (d) => d.goals.some((goal) => goal.id === id) ? d : cuenta(d).agregarObjetivo(id, input, createdAt),
+        onSuccess,
+      );
     },
     [commit, now, cuenta],
   );
@@ -335,73 +522,113 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const markBonusSeen = useCallback(
     (weeks: string[]) => {
-      if (!data || weeks.length === 0) return;
-      const next = cuenta(data).marcarBonosVistos(weeks);
-      try {
-        saveUser(next, { ignoreSimulatedFailure: true });
-        setData(next);
-      } catch {
-        /* se reintentará en la próxima visita */
-      }
+      if (!data || saveError || weeks.length === 0) return;
+      commit((current) => cuenta(current).marcarBonosVistos(weeks), undefined, true);
     },
-    [data, cuenta],
+    [data, saveError, cuenta, commit],
   );
 
-  const register: AppState["register"] = useCallback((name, email) => {
-    if (userExists(email)) return "exists";
-    const fresh = emptyUserData(name.trim(), normalizeEmail(email));
+  const register: AppState["register"] = useCallback(async (name, email, password) => {
     try {
-      saveUser(fresh);
+      const client = getSupabase();
+      if (!client) return "unconfigured";
+      if (password.length < 8) return "save";
+      const { data, error } = await client.auth.signUp({
+        email: normalizeEmail(email),
+        password,
+        options: { data: { name: name.trim(), policy_accepted_at: new Date().toISOString() } },
+      });
+      if (error) {
+        if (error.code === "email_address_invalid") return "invalid-email";
+        return error.code === "user_already_exists" || /already registered/i.test(error.message)
+          ? "exists" : "save";
+      }
+      if (!data.user) return "save";
+      if (data.user.identities?.length === 0) return "exists";
+      if (!data.session) return "confirm";
+      return (await loadAccount(data.session.user)) ? "ok" : "save";
     } catch {
       return "save";
     }
-    setSession(fresh.email);
-    setData(fresh);
-    return "ok";
-  }, []);
+  }, [loadAccount]);
 
-  const login = useCallback((email: string) => {
-    const u = loadUser(email);
-    if (!u) return false;
-    setSession(u.email);
-    setData(u);
-    return true;
-  }, []);
+  const login: AppState["login"] = useCallback(async (email, password) => {
+    try {
+      const client = getSupabase();
+      if (!client) return "unconfigured";
+      if (!password) return "invalid";
+      const { data, error } = await client.auth.signInWithPassword({
+        email: normalizeEmail(email), password,
+      });
+      if (error || !data.session) return "invalid";
+      await loadAccount(data.session.user);
+      return "ok";
+    } catch {
+      return "invalid";
+    }
+  }, [loadAccount]);
 
   const loginExample = useCallback(() => {
-    let u = loadUser(EXAMPLE_EMAIL);
-    if (!u) {
-      u = exampleUserData(new Date(Date.now() + offsetDays * DAY_MS));
-      saveUser(u, { ignoreSimulatedFailure: true });
+    const offset = getClockOffset();
+    let example = loadUser(EXAMPLE_EMAIL);
+    if (!example) {
+      example = exampleUserData(new Date(Date.now() + offset * DAY_MS));
+      saveUser(example, { ignoreSimulatedFailure: true });
     }
-    setSession(u.email);
-    setData(u);
-  }, [offsetDays]);
+    setSession(EXAMPLE_EMAIL);
+    demo.current = true;
+    clearAccount();
+    publish(example);
+    setOffsetDays(offset);
+    setLoadError(false);
+    setHydrated(true);
+  }, [clearAccount, publish]);
 
-  const logout = useCallback(() => {
-    setSession(null);
-    setData(null);
-    setSaveError(null);
-  }, []);
+  const logout = useCallback(async () => {
+    const account = remote.current;
+    try {
+      if (!demo.current) {
+        if (account) {
+          account.signingOut = true;
+          await account.saves;
+        }
+        const result = await getSupabase()?.auth.signOut({ scope: "local" });
+        if (result?.error) return false;
+      }
+      setSession(null);
+      demo.current = false;
+      clearAccount();
+      setOffsetDays(0);
+      return true;
+    } catch {
+      return false;
+    } finally {
+      if (account) account.signingOut = false;
+    }
+  }, [clearAccount]);
 
   const advanceDay = useCallback(() => {
+    if (!demo.current) return;
     const next = offsetDays + 1;
     setClockOffset(next);
     setOffsetDays(next);
   }, [offsetDays]);
 
   const resetExample = useCallback(() => {
+    if (!demo.current) return;
     setClockOffset(0);
     setOffsetDays(0);
-    const u = exampleUserData(new Date());
-    saveUser(u, { ignoreSimulatedFailure: true });
-    setSession(u.email);
+    const example = exampleUserData(new Date());
+    saveUser(example, { ignoreSimulatedFailure: true });
     setSaveError(null);
-    setData(u);
-  }, []);
+    publish(example);
+  }, [publish]);
 
   const value: AppState = {
     hydrated,
+    loadError,
+    retryLoad: () => setLoadAttempt((attempt) => attempt + 1),
+    isExample: demo.current && data !== null,
     data,
     stats,
     today,
@@ -441,7 +668,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
     markBonusSeen,
     advanceDay,
     resetExample,
-    simulateFailure: simulateNextSaveFailure,
+    simulateFailure: () => {
+      if (demo.current) simulateNextSaveFailure();
+    },
   };
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
