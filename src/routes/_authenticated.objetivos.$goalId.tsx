@@ -1,10 +1,11 @@
 import { useRef, useState } from "react";
-import { createFileRoute, Link } from "@tanstack/react-router";
-import { ArrowLeft, CalendarDays, CheckSquare, Link2, Plus, Repeat, Target } from "lucide-react";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { ArrowLeft, CalendarDays, CheckSquare, Link2, Plus, Repeat, Target, Unlink } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/constancia/AppChrome";
+import { ConfirmDelete } from "@/components/constancia/ConfirmDelete";
 import { ItemRow } from "@/components/constancia/ItemRow";
-import { BottomSheet, HabitForm, TaskForm } from "@/components/constancia/Forms";
+import { BottomSheet, GoalDateForm, HabitForm, TaskForm } from "@/components/constancia/Forms";
 import { GoalProgressView, actionsLabel } from "@/components/constancia/GoalProgress";
 import { GoalTitle } from "@/components/constancia/GoalTitle";
 import { useApp } from "@/lib/app-store";
@@ -27,11 +28,13 @@ export const Route = createFileRoute("/_authenticated/objetivos/$goalId")({
 
 function GoalDetail() {
   const { goalId } = Route.useParams();
-  const { data, stats, today, associate, toggleTask, toggleHabit, plusOneKey } = useApp();
-  const [sheet, setSheet] = useState<"closed" | "associate" | "task" | "habit">("closed");
+  const { data, stats, today, associate, dissociate, deleteGoal, toggleTask, toggleHabit, plusOneKey } = useApp();
+  const [sheet, setSheet] = useState<"closed" | "associate" | "task" | "habit" | "date">("closed");
   const taskRef = useRef<HTMLInputElement>(null);
   const habitRef = useRef<HTMLInputElement>(null);
+  const dateRef = useRef<HTMLInputElement>(null);
   const initialPlusOneKey = useRef(plusOneKey);
+  const navigate = useNavigate();
   if (!data) return null;
 
   const goal = data.goals.find((g) => g.id === goalId);
@@ -62,11 +65,13 @@ function GoalDetail() {
           <span className="icon-tile grid h-11 w-11 shrink-0 place-items-center">
             <Target className="h-6 w-6" aria-hidden />
           </span>
-          {goal.targetDate && (
-            <span className="inline-flex max-w-full items-center gap-2 rounded-full bg-secondary px-3 py-1 text-sm text-foreground">
-              <CalendarDays className="h-4 w-4 shrink-0" aria-hidden /> Fecha meta: {formatDayMedium(goal.targetDate)}
-            </span>
-          )}
+          {/* Like the name, the target date changes by tapping it. */}
+          <button type="button" onClick={() => setSheet("date")} aria-describedby="goal-date-hint"
+            className="inline-flex min-h-11 max-w-full items-center gap-2 rounded-full bg-secondary px-3 py-1 text-sm text-foreground transition-colors hover:bg-primary-soft focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring">
+            <CalendarDays className="h-4 w-4 shrink-0" aria-hidden />
+            {goal.targetDate ? `Fecha meta: ${formatDayMedium(goal.targetDate)}` : "Agregar fecha meta"}
+          </button>
+          <span id="goal-date-hint" className="sr-only">Toca la fecha para cambiarla o quitarla</span>
         </div>
         <GoalTitle key={goal.id} goal={goal} />
         <div className="mt-5 [&_[role=progressbar]]:mt-3 [&_[role=progressbar]]:h-3 [&_p]:text-base sm:[&_p]:text-2xl">
@@ -120,6 +125,7 @@ function GoalDetail() {
               <ItemRow key={t.id} id={`goal-task-${t.id}`} title={t.title}
                 editItem={{ kind: "task", id: t.id }}
                 checked={!!completion} disabled={closed} closedNote={closed}
+                extraAction={!closed && <RemoveFromGoal title={t.title} onRemove={() => dissociate("task", t.id)} />}
                 meta={t.dueDate ? <span className="text-base">Fecha: {formatDayMedium(t.dueDate)}</span> : undefined}
                 onToggle={() => toggleTask(t.id)} />
             );
@@ -140,12 +146,19 @@ function GoalDetail() {
                 editItem={{ kind: "habit", id: h.id }}
                 checked={!!habitCompletion(data.completions, h.id, today)} disabled={!scheduled}
                 onToggle={() => toggleHabit(h.id)}
+                extraAction={<RemoveFromGoal title={h.title} onRemove={() => dissociate("habit", h.id)} />}
                 meta={<span className="text-base"><span className="block">Completado {n} {n === 1 ? "vez" : "veces"}</span>{!scheduled && <span className="mt-1 inline-block rounded-full bg-primary-soft px-2 py-0.5 text-sm font-semibold text-foreground">No toca hoy</span>}</span>} />
             );
           })}
         </ul>
       )}
       </>}
+
+      <section aria-label="Eliminar objetivo" className="mt-10 border-t border-border pt-5">
+        <ConfirmDelete label="Eliminar objetivo" title="¿Eliminar este objetivo?"
+          description={`"${goal.title}" tiene ${count(tasks.length, "tarea", "tareas")} y ${count(habits.length, "hábito", "hábitos")} asociados. No se borran: quedan sin objetivo y siguen en Hoy. Tus puntos y tu racha no cambian.`}
+          onConfirm={() => deleteGoal(goal.id, () => navigate({ to: "/objetivos" }))} />
+      </section>
 
       <BottomSheet
         open={sheet === "associate"}
@@ -204,6 +217,28 @@ function GoalDetail() {
       >
         <HabitForm onDone={() => setSheet("closed")} fixedGoalId={goal.id} focusRef={habitRef} />
       </BottomSheet>
+
+      <BottomSheet
+        open={sheet === "date"}
+        onOpenChange={(o) => !o && setSheet("closed")}
+        title="Fecha meta"
+        description={goal.title}
+        focusRef={dateRef}
+      >
+        <GoalDateForm key={goal.targetDate ?? ""} goal={goal} onDone={() => setSheet("closed")} focusRef={dateRef} />
+      </BottomSheet>
     </div>
   );
+}
+
+function RemoveFromGoal({ title, onRemove }: { title: string; onRemove: () => void }) {
+  return (
+    <Button variant="ghost" size="icon" type="button" className="h-11 w-11 shrink-0" aria-label={`Quitar ${title} del objetivo`} title="Quitar del objetivo" onClick={onRemove}>
+      <Unlink className="h-5 w-5" aria-hidden />
+    </Button>
+  );
+}
+
+function count(n: number, one: string, many: string) {
+  return `${n} ${n === 1 ? one : many}`;
 }

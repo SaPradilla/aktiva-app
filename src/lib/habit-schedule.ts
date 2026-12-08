@@ -1,20 +1,18 @@
-import { addDays, weekdayIndex, weekdayNames } from "./dates";
+import { weekdayNames } from "./dates";
+import { Habito } from "./models";
 import type { Habit, HabitSchedule } from "./types";
 
 export function habitScheduleOn(habit: Habit, day: string): Pick<Habit, "frequency" | "days"> {
-  return [...(habit.scheduleHistory ?? [])]
-    .filter(s => s.effectiveFrom <= day)
-    .sort((a, b) => b.effectiveFrom.localeCompare(a.effectiveFrom))[0] ?? habit;
+  return Habito.desde(habit).horarioEn(day);
 }
 
-export function revisedHabitSchedule(habit: Habit, frequency: Habit["frequency"], days: number[], today: string): HabitSchedule[] {
-  // Removing today waits until tomorrow so today's completion and points stay valid; adding today applies now.
-  const includesToday = frequency === "daily" || days.includes(weekdayIndex(today));
-  const effectiveFrom = includesToday ? today : addDays(today, 1);
-  const previous = habit.scheduleHistory ?? [{ frequency: habit.frequency, days: [...habit.days], effectiveFrom: "" }];
-  return [...previous.filter(s => s.effectiveFrom < effectiveFrom), {
-    frequency, days: frequency === "daily" ? [] : [...days].sort((a, b) => a - b), effectiveFrom,
-  }];
+export function revisedHabitSchedule(
+  habit: Habit,
+  frequency: Habit["frequency"],
+  days: number[],
+  today: string,
+): HabitSchedule[] {
+  return Habito.desde(habit).historialRevisado(frequency, days, today);
 }
 
 const weekdayShort = ["lun", "mar", "mié", "jue", "vie", "sáb", "dom"] as const;
@@ -30,7 +28,7 @@ export function habitFrequencyLabel(habit: Pick<Habit, "frequency" | "days">) {
     const name = weekdayNames[days[0] ?? 0] ?? "lunes";
     return `Los ${name.endsWith("s") ? name : `${name}s`}`;
   }
-  const names = days.map(d => weekdayShort[d]);
+  const names = days.map((d) => weekdayShort[d]);
   const text = `${names.slice(0, -1).join(", ")} y ${names[names.length - 1]}`;
   return text.charAt(0).toUpperCase() + text.slice(1);
 }

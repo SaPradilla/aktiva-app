@@ -1,64 +1,113 @@
 // Persistencia del prototipo en localStorage (solo navegador).
 import type { UserData } from "./types";
 
-const USER_PREFIX = "constancia:user:";
-const SESSION_KEY = "constancia:session";
-const CLOCK_KEY = "constancia:clock";
-
 export class SaveError extends Error {}
 
-let failNextSave = false;
+export class RepositorioLocal {
+  private static readonly PREFIJO_USUARIO = "constancia:user:";
+  private static readonly CLAVE_SESION = "constancia:session";
+  private static readonly CLAVE_RELOJ = "constancia:clock";
+
+  private fallarSiguienteGuardado = false;
+
+  constructor(private readonly almacen: () => Storage = () => localStorage) {}
+
+  static normalizarCorreo(correo: string): string {
+    return correo.trim().toLowerCase();
+  }
+
+  private claveUsuario(correo: string): string {
+    return RepositorioLocal.PREFIJO_USUARIO + RepositorioLocal.normalizarCorreo(correo);
+  }
+
+  simularFalloSiguienteGuardado(): void {
+    this.fallarSiguienteGuardado = true;
+  }
+
+  existeUsuario(correo: string): boolean {
+    return this.almacen().getItem(this.claveUsuario(correo)) !== null;
+  }
+
+  cargarUsuario(correo: string): UserData | null {
+    const raw = this.almacen().getItem(this.claveUsuario(correo));
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw) as UserData;
+    } catch {
+      return null;
+    }
+  }
+
+  guardarUsuario(datos: UserData, opts: { ignoreSimulatedFailure?: boolean } = {}): void {
+    if (this.fallarSiguienteGuardado && !opts.ignoreSimulatedFailure) {
+      this.fallarSiguienteGuardado = false;
+      throw new SaveError("Fallo de guardado simulado");
+    }
+    try {
+      this.almacen().setItem(this.claveUsuario(datos.email), JSON.stringify(datos));
+    } catch {
+      throw new SaveError("No se pudo escribir en el almacenamiento");
+    }
+  }
+
+  sesion(): string | null {
+    return this.almacen().getItem(RepositorioLocal.CLAVE_SESION);
+  }
+
+  cambiarSesion(correo: string | null): void {
+    if (correo)
+      this.almacen().setItem(
+        RepositorioLocal.CLAVE_SESION,
+        RepositorioLocal.normalizarCorreo(correo),
+      );
+    else this.almacen().removeItem(RepositorioLocal.CLAVE_SESION);
+  }
+
+  desfaseReloj(): number {
+    const n = Number(this.almacen().getItem(RepositorioLocal.CLAVE_RELOJ) ?? "0");
+    return Number.isFinite(n) ? n : 0;
+  }
+
+  cambiarDesfaseReloj(dias: number): void {
+    if (dias === 0) this.almacen().removeItem(RepositorioLocal.CLAVE_RELOJ);
+    else this.almacen().setItem(RepositorioLocal.CLAVE_RELOJ, String(dias));
+  }
+}
+
+export const repositorio = new RepositorioLocal();
 
 export function simulateNextSaveFailure() {
-  failNextSave = true;
+  repositorio.simularFalloSiguienteGuardado();
 }
 
 export function normalizeEmail(email: string) {
-  return email.trim().toLowerCase();
+  return RepositorioLocal.normalizarCorreo(email);
 }
 
 export function userExists(email: string): boolean {
-  return localStorage.getItem(USER_PREFIX + normalizeEmail(email)) !== null;
+  return repositorio.existeUsuario(email);
 }
 
 export function loadUser(email: string): UserData | null {
-  const raw = localStorage.getItem(USER_PREFIX + normalizeEmail(email));
-  if (!raw) return null;
-  try {
-    return JSON.parse(raw) as UserData;
-  } catch {
-    return null;
-  }
+  return repositorio.cargarUsuario(email);
 }
 
-/** Guarda los datos del usuario. Lanza SaveError si se simuló un fallo. */
 export function saveUser(data: UserData, opts: { ignoreSimulatedFailure?: boolean } = {}) {
-  if (failNextSave && !opts.ignoreSimulatedFailure) {
-    failNextSave = false;
-    throw new SaveError("Fallo de guardado simulado");
-  }
-  try {
-    localStorage.setItem(USER_PREFIX + normalizeEmail(data.email), JSON.stringify(data));
-  } catch {
-    throw new SaveError("No se pudo escribir en el almacenamiento");
-  }
+  repositorio.guardarUsuario(data, opts);
 }
 
 export function getSession(): string | null {
-  return localStorage.getItem(SESSION_KEY);
+  return repositorio.sesion();
 }
 
 export function setSession(email: string | null) {
-  if (email) localStorage.setItem(SESSION_KEY, normalizeEmail(email));
-  else localStorage.removeItem(SESSION_KEY);
+  repositorio.cambiarSesion(email);
 }
 
 export function getClockOffset(): number {
-  const n = Number(localStorage.getItem(CLOCK_KEY) ?? "0");
-  return Number.isFinite(n) ? n : 0;
+  return repositorio.desfaseReloj();
 }
 
 export function setClockOffset(days: number) {
-  if (days === 0) localStorage.removeItem(CLOCK_KEY);
-  else localStorage.setItem(CLOCK_KEY, String(days));
+  repositorio.cambiarDesfaseReloj(days);
 }
