@@ -1,3 +1,4 @@
+import { EXAMPLE_EMAIL } from "@/lib/seed";
 import { useState, type ComponentType, type ReactNode } from "react";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -18,7 +19,7 @@ import { Route as HabitsRoute } from "@/routes/_authenticated.habitos";
 const Goal = GoalRoute.options.component as ComponentType;
 const Today = TodayRoute.options.component as ComponentType;
 const Habits = HabitsRoute.options.component as ComponentType;
-const email = "edicion@example.test";
+const email = EXAMPLE_EMAIL;
 const createdAt = "2026-11-02T17:00:00.000Z";
 const today = "2026-11-05";
 

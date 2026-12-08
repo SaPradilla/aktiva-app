@@ -1,9 +1,11 @@
 // Persistencia del prototipo en localStorage (solo navegador).
 import type { UserData } from "./types";
+import type { RepositorioUsuario } from "./repositorio-usuario";
+import { EXAMPLE_EMAIL } from "./seed";
 
 export class SaveError extends Error {}
 
-export class RepositorioLocal {
+export class RepositorioLocal implements RepositorioUsuario {
   private static readonly PREFIJO_USUARIO = "constancia:user:";
   private static readonly CLAVE_SESION = "constancia:session";
   private static readonly CLAVE_RELOJ = "constancia:clock";
@@ -11,6 +13,14 @@ export class RepositorioLocal {
   private fallarSiguienteGuardado = false;
 
   constructor(private readonly almacen: () => Storage = () => localStorage) {}
+
+  async cargar(): Promise<UserData | null> {
+    return this.cargarUsuario(EXAMPLE_EMAIL);
+  }
+
+  async guardar(datos: UserData): Promise<void> {
+    this.guardarUsuario(datos);
+  }
 
   static normalizarCorreo(correo: string): string {
     return correo.trim().toLowerCase();

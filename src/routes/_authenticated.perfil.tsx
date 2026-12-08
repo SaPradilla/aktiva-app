@@ -24,11 +24,13 @@ export const Route = createFileRoute("/_authenticated/perfil")({
 });
 
 function Perfil() {
-  const { data, today, offsetDays, updateProfile, logout, advanceDay, resetExample, simulateFailure } = useApp();
+  const { data, today, offsetDays, updateProfile, logout, advanceDay, resetExample, simulateFailure, isExample } = useApp();
   const navigate = useNavigate();
   const [name, setName] = useState(data?.name ?? "");
   const [nameError, setNameError] = useState("");
   const [note, setNote] = useState("");
+  const [logoutError, setLogoutError] = useState("");
+  const [signingOut, setSigningOut] = useState(false);
 
   useEffect(() => {
     if (data) setName(data.name);
@@ -87,16 +89,21 @@ function Perfil() {
         <Button
           variant="outline"
           className="w-full"
-          onClick={() => {
-            logout();
-            navigate({ to: "/entrar" });
+          disabled={signingOut}
+          onClick={async () => {
+            setSigningOut(true);
+            setLogoutError("");
+            if (await logout()) navigate({ to: "/entrar" });
+            else setLogoutError("No pudimos cerrar tu sesión. Inténtalo de nuevo.");
+            setSigningOut(false);
           }}
         >
           <LogOut aria-hidden /> Cerrar sesión
         </Button>
+        <FieldError id="logout-error">{logoutError}</FieldError>
       </section>
 
-      <section aria-labelledby="demo-title" className="rounded-[1.375rem] border-2 border-dashed border-border bg-card/50 p-5">
+      {isExample && <section aria-labelledby="demo-title" className="rounded-[1.375rem] border-2 border-dashed border-border bg-card/50 p-5">
         <h2 id="demo-title" className="flex items-center gap-2 font-display text-xl font-semibold">
           <FlaskConical className="h-5 w-5 text-icon-accent" aria-hidden /> Herramientas de demostración (solo prototipo)
         </h2>
@@ -140,7 +147,7 @@ function Perfil() {
         <p className="mt-3 min-h-6 text-sm font-bold text-secondary-foreground" role="status">
           {note}
         </p>
-      </section>
+      </section>}
     </div>
   );
 }
