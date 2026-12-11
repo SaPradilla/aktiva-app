@@ -1,3 +1,4 @@
+import { EXAMPLE_EMAIL } from "@/lib/seed";
 import { useState, type ComponentType } from "react";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -22,7 +23,7 @@ import { Route as TodayRoute } from "@/routes/_authenticated.hoy";
 
 const GoalDetail = GoalRoute.options.component as ComponentType;
 const Today = TodayRoute.options.component as ComponentType;
-const email = "objetivo@example.test";
+const email = EXAMPLE_EMAIL;
 const createdAt = "2026-11-02T17:00:00.000Z";
 
 function fixture(): UserData {

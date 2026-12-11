@@ -1,0 +1,53 @@
+name: Respaldo semanal de Supabase
+
+on:
+  schedule:
+    - cron: "0 8 * * 1" # lunes 08:00 UTC (03:00 en Bogotá)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  respaldo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+      BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+    steps:
+      - name: Verificar secretos
+        run: |
+          test -n "$SUPABASE_DB_URL" || { echo "Falta el secreto SUPABASE_DB_URL"; exit 1; }
+          test -n "$BACKUP_PASSPHRASE" || { echo "Falta el secreto BACKUP_PASSPHRASE"; exit 1; }
+
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+
+      - name: Exportar roles, esquema y datos
+        run: |
+          mkdir respaldo
+          supabase db dump --db-url "$SUPABASE_DB_URL" -f respaldo/roles.sql --role-only
+          supabase db dump --db-url "$SUPABASE_DB_URL" -f respaldo/esquema.sql
+          supabase db dump --db-url "$SUPABASE_DB_URL" -f respaldo/datos.sql --data-only --use-copy
+          ls -l respaldo
+
+      - name: Empaquetar y cifrar
+        run: |
+          nombre="respaldo-$(date -u +%Y-%m-%d)"
+          tar -czf "$nombre.tar.gz" respaldo
+          openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt \
+            -in "$nombre.tar.gz" -out "$nombre.tar.gz.enc" -pass env:BACKUP_PASSPHRASE
+          sha256sum "$nombre.tar.gz.enc" | tee "$nombre.sha256"
+          rm -rf respaldo "$nombre.tar.gz"
+          echo "NOMBRE=$nombre" >> "$GITHUB_ENV"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.NOMBRE }}
+          path: |
+            ${{ env.NOMBRE }}.tar.gz.enc
+            ${{ env.NOMBRE }}.sha256
+          retention-days: 35
+          if-no-files-found: error

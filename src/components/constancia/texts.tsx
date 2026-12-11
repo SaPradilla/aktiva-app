@@ -52,8 +52,8 @@ export function PolicyDialog({
             rectificar y solicitar la eliminación de tu información en cualquier momento.
           </p>
           <p>
-            En este prototipo, la información se guarda solo en tu navegador y no se guarda ninguna
-            contraseña.
+            Supabase almacena la información de tu cuenta y protege tu contraseña mediante un hash.
+            Los datos de la cuenta de ejemplo se guardan en tu navegador.
           </p>
         </div>
       </DialogContent>

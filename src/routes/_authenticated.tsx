@@ -9,6 +9,7 @@ import {
 } from "@/components/constancia/AppChrome";
 import { Avatar } from "@/components/constancia/Avatar";
 import { EditSheet } from "@/components/constancia/EditSheet";
+import { LoadErrorNotice } from "@/components/constancia/LoadError";
 import { useApp } from "@/lib/app-store";
 
 export const Route = createFileRoute("/_authenticated")({
@@ -16,12 +17,20 @@ export const Route = createFileRoute("/_authenticated")({
 });
 
 function AppLayout() {
-  const { hydrated, data } = useApp();
+  const { hydrated, data, loadError } = useApp();
   const navigate = useNavigate();
 
   useEffect(() => {
     if (hydrated && !data) navigate({ to: "/entrar" });
   }, [hydrated, data, navigate]);
+
+  if (loadError) {
+    return (
+      <main className="grid min-h-screen place-items-center bg-background p-5">
+        <LoadErrorNotice />
+      </main>
+    );
+  }
 
   if (!hydrated || !data) {
     return (

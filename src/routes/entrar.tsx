@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { FieldError, FieldLabel } from "@/components/constancia/Field";
 import { PublicShell } from "@/components/constancia/PublicShell";
+import { LoadErrorNotice } from "@/components/constancia/LoadError";
 import { useApp } from "@/lib/app-store";
 
 export const Route = createFileRoute("/entrar")({
@@ -21,31 +22,36 @@ export const Route = createFileRoute("/entrar")({
 });
 
 function Entrar() {
-  const { hydrated, data, login, loginExample } = useApp();
+  const { hydrated, data, login, loginExample, loadError } = useApp();
   const navigate = useNavigate();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [emailError, setEmailError] = useState("");
   const [passwordError, setPasswordError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
     if (hydrated && data) navigate({ to: "/hoy" });
   }, [hydrated, data, navigate]);
 
-  const submit = (e: FormEvent) => {
+  const submit = async (e: FormEvent) => {
     e.preventDefault();
+    if (submitting || !hydrated) return;
     let eErr = "";
     let pErr = "";
     if (!email.trim()) eErr = "Escribe tu correo.";
     if (!password) pErr = "Escribe tu contraseña.";
-    if (!eErr && !pErr && !login(email)) {
-      eErr = "No encontramos una cuenta con este correo. Revisa que esté bien escrito o crea una cuenta.";
+    if (!eErr && !pErr) {
+      setSubmitting(true);
+      const result = await login(email, password);
+      setSubmitting(false);
+      if (result === "invalid") eErr = "Correo o contraseña incorrectos.";
+      if (result === "unconfigured") eErr = "El servidor no está configurado. Puedes usar la cuenta de ejemplo.";
     }
     setEmailError(eErr);
     setPasswordError(pErr);
     if (eErr) document.getElementById("login-email")?.focus();
     else if (pErr) document.getElementById("login-password")?.focus();
-    else navigate({ to: "/hoy" });
   };
 
   return (
@@ -77,7 +83,8 @@ function Entrar() {
           />
           <FieldError id="login-password-error">{passwordError}</FieldError>
         </div>
-        <Button type="submit" size="lg" className="w-full">
+        {loadError && <LoadErrorNotice />}
+        <Button type="submit" size="lg" className="w-full" disabled={submitting || !hydrated}>
           Entrar
         </Button>
         <Button
@@ -85,6 +92,7 @@ function Entrar() {
           variant="outline"
           size="lg"
           className="w-full"
+          disabled={submitting}
           onClick={() => {
             loginExample();
             navigate({ to: "/hoy" });
